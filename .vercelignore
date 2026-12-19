@@ -1,9 +1,9 @@
 .env
 .env.local
 .env.*.local
-tests/
-docs/
-playwright-report/
-test-results/
-coverage/
+/tests/
+/docs/
+/playwright-report/
+/test-results/
+/coverage/
 *.zip
