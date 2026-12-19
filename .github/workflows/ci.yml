@@ -1,0 +1,32 @@
+name: VeriFlow CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - name: Security audit (no Math.random in OTP, no hardcoded keys)
+        run: |
+          if grep -rn "Math.random" src/lib/otp.ts src/lib/apikey.ts; then
+            echo "ERROR: Math.random found in cryptographic module"
+            exit 1
+          fi
+          if grep -rnE "vk_(live|test)_[a-f0-9]{16,}" src/; then
+            echo "ERROR: Hardcoded API key found in src/"
+            exit 1
+          fi
+      - run: npm run build
