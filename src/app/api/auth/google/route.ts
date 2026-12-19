@@ -1,5 +1,4 @@
-import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
+﻿import { NextResponse, type NextRequest } from 'next/server';
 import { hasEnv } from '@/lib/env';
 import {
   OAUTH_NEXT_COOKIE,
@@ -13,9 +12,8 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(request: Request) {
-  const url = new URL(request.url);
-  const nextPath = sanitizeNextPath(url.searchParams.get('next'));
+export async function GET(request: NextRequest) {
+  const nextPath = sanitizeNextPath(request.nextUrl.searchParams.get('next'));
 
   if (!hasEnv('GOOGLE_CLIENT_ID') || !hasEnv('GOOGLE_CLIENT_SECRET')) {
     const loginUrl = new URL('/login', request.url);
@@ -28,9 +26,10 @@ export async function GET(request: Request) {
   const authUrl = buildGoogleAuthUrl({ state, redirectUri });
 
   const isProd = process.env.NODE_ENV === 'production';
-  const cookieStore = cookies();
+  const response = NextResponse.redirect(authUrl);
+  response.headers.set('Cache-Control', 'no-store');
 
-  cookieStore.set(OAUTH_STATE_COOKIE, state, {
+  response.cookies.set(OAUTH_STATE_COOKIE, state, {
     httpOnly: true,
     secure: isProd,
     sameSite: 'lax',
@@ -38,7 +37,7 @@ export async function GET(request: Request) {
     maxAge: 600,
   });
 
-  cookieStore.set(OAUTH_NEXT_COOKIE, nextPath, {
+  response.cookies.set(OAUTH_NEXT_COOKIE, nextPath, {
     httpOnly: true,
     secure: isProd,
     sameSite: 'lax',
@@ -46,5 +45,5 @@ export async function GET(request: Request) {
     maxAge: 600,
   });
 
-  return NextResponse.redirect(authUrl);
+  return response;
 }

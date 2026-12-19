@@ -1,6 +1,5 @@
-import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
-import { setSessionCookies } from '@/lib/auth';
+﻿import { NextResponse, type NextRequest } from 'next/server';
+import { ACCESS_COOKIE, REFRESH_COOKIE, signToken } from '@/lib/auth';
 import { withTransaction } from '@/lib/db';
 import {
   OAUTH_NEXT_COOKIE,
@@ -15,24 +14,40 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
+function clearOAuthCookies(response: NextResponse) {
+  const isProd = process.env.NODE_ENV === 'production';
+  response.cookies.set(OAUTH_STATE_COOKIE, '', {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 0,
+  });
+  response.cookies.set(OAUTH_NEXT_COOKIE, '', {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 0,
+  });
+}
+
 function redirectWithError(requestUrl: string, code: string) {
   const loginUrl = new URL('/login', requestUrl);
   loginUrl.searchParams.set('error', code);
-  return NextResponse.redirect(loginUrl);
+  const response = NextResponse.redirect(loginUrl);
+  response.headers.set('Cache-Control', 'no-store');
+  clearOAuthCookies(response);
+  return response;
 }
 
-export async function GET(request: Request) {
-  const url = new URL(request.url);
-  const oauthError = url.searchParams.get('error');
-  const code = url.searchParams.get('code');
-  const state = url.searchParams.get('state');
+export async function GET(request: NextRequest) {
+  const oauthError = request.nextUrl.searchParams.get('error');
+  const code = request.nextUrl.searchParams.get('code');
+  const state = request.nextUrl.searchParams.get('state');
 
-  const cookieStore = cookies();
-  const storedState = cookieStore.get(OAUTH_STATE_COOKIE)?.value;
-  const nextPath = sanitizeNextPath(cookieStore.get(OAUTH_NEXT_COOKIE)?.value);
-
-  cookieStore.set(OAUTH_STATE_COOKIE, '', { httpOnly: true, sameSite: 'lax', path: '/', maxAge: 0 });
-  cookieStore.set(OAUTH_NEXT_COOKIE, '', { httpOnly: true, sameSite: 'lax', path: '/', maxAge: 0 });
+  const storedState = request.cookies.get(OAUTH_STATE_COOKIE)?.value;
+  const nextPath = sanitizeNextPath(request.cookies.get(OAUTH_NEXT_COOKIE)?.value);
 
   if (oauthError) {
     return redirectWithError(request.url, 'google_cancelled');
@@ -107,9 +122,35 @@ export async function GET(request: Request) {
       return { id: userId, email: userEmail };
     });
 
-    await setSessionCookies(user.id, user.email);
-    return NextResponse.redirect(new URL(nextPath, request.url));
-  } catch {
+    const [accessToken, refreshToken] = await Promise.all([
+      signToken(user.id, user.email, 'access'),
+      signToken(user.id, user.email, 'refresh'),
+    ]);
+
+    const isProd = process.env.NODE_ENV === 'production';
+    const response = NextResponse.redirect(new URL(nextPath, request.url));
+    response.headers.set('Cache-Control', 'no-store');
+    clearOAuthCookies(response);
+
+    response.cookies.set(ACCESS_COOKIE, accessToken, {
+      httpOnly: true,
+      secure: isProd,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 60 * 15,
+    });
+
+    response.cookies.set(REFRESH_COOKIE, refreshToken, {
+      httpOnly: true,
+      secure: isProd,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 60 * 60 * 24 * 7,
+    });
+
+    return response;
+  } catch (err) {
+    console.error('[Google OAuth Callback Error]', err);
     return redirectWithError(request.url, 'google_auth_failed');
   }
 }
